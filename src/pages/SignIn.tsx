@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { signIn, authClient } from '../auth';
 import { Wordmark } from '../components/Logo';
 import { clearTokenCache } from '../auth';
-import { Github, Chrome, Loader2 } from 'lucide-react';
+import { Chrome, Loader2 } from 'lucide-react';
 
 export function SignInPage() {
   const navigate = useNavigate();
@@ -35,7 +35,7 @@ export function SignInPage() {
     }
   };
 
-  const social = async (provider: 'github' | 'google') => {
+  const social = async (provider: 'google') => {
     setError('');
     setSocialLoading(provider);
     try {
@@ -54,10 +54,6 @@ export function SignInPage() {
         <p className="auth-sub">Sign in to like, save, and join the discussion.</p>
 
         <div className="auth-social">
-          <button className="btn btn--outline btn--block" onClick={() => social('github')} disabled={!!socialLoading}>
-            {socialLoading === 'github' ? <Loader2 size={16} className="spin" /> : <Github size={16} />}
-            Continue with GitHub
-          </button>
           <button className="btn btn--outline btn--block" onClick={() => social('google')} disabled={!!socialLoading}>
             {socialLoading === 'google' ? <Loader2 size={16} className="spin" /> : <Chrome size={16} />}
             Continue with Google
