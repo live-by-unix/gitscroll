@@ -3,7 +3,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { initEnv, type FunctionsEnv } from '../lib/env.js';
 import { verifyToken, type AuthUser } from '../lib/auth.js';
 import {
-  getRepo, searchRepos, repoKey, topLanguages, getCachedRepoDTO,
+  getRepo, searchRepos, repoKey, topLanguages, getCachedRepoDTOs,
   type RepoDTO, type SearchParams,
 } from '../lib/github.js';
 import { buildUserVector, rankRepos, type UserVector } from '../lib/recommend.js';
@@ -187,7 +187,7 @@ app.get('/feed/for-you', async (c) => {
     });
   } catch (e) {
     console.error('[feed/for-you]', e);
-    return c.json({ error: 'Failed to load feed' }, 502);
+    return c.json({ error: 'Failed to load feed', detail: e instanceof Error ? e.message : String(e) }, 502);
   }
 });
 
@@ -314,8 +314,8 @@ app.get('/users/:username', async (c) => {
         'select repo_key from gitscroll.saves where user_id = $1 order by created_at desc limit 24',
         [profile.user_id],
       );
-      const dtos = await Promise.all(rows.map((r) => getCachedRepoDTO(r.repo_key)));
-      savedRepos = dtos.filter((d): d is RepoDTO => d !== null);
+      const byKey = await getCachedRepoDTOs(rows.map((r) => r.repo_key));
+      savedRepos = rows.map((r) => byKey.get(r.repo_key)).filter((d): d is RepoDTO => d !== undefined);
     }
     return c.json({
       profile: {
@@ -422,8 +422,8 @@ app.get('/me/saved', requireAuth, async (c) => {
        order by created_at desc limit 20`,
       [c.get('user')!.id, cursor],
     );
-    const dtos = await Promise.all(rows.map((r) => getCachedRepoDTO(r.repo_key)));
-    const items = dtos.filter((d): d is RepoDTO => d !== null);
+    const byKey = await getCachedRepoDTOs(rows.map((r) => r.repo_key));
+    const items = rows.map((r) => byKey.get(r.repo_key)).filter((d): d is RepoDTO => d !== undefined);
     return c.json({
       items: await attachUserState(items, c.get('user')!.id),
       next_cursor: rows.length === 20 ? rows[rows.length - 1].created_at : null,

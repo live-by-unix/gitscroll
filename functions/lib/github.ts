@@ -167,14 +167,11 @@ function rowToDTO(r: CacheRow): RepoDTO {
   };
 }
 
-const UPSERT_SQL = `
-insert into gitscroll.repo_cache (
-  repo_key, owner, name, full_name, description, html_url, homepage, language,
+const UPSERT_COLS = `repo_key, owner, name, full_name, description, html_url, homepage, language,
   language_color, stargazers_count, forks_count, open_issues_count, watchers_count,
-  topics, created_at, updated_at, pushed_at, owner_avatar_url, owner_type,
-  fetched_at, expires_at
-) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now(), now() + interval '6 hours')
-on conflict (repo_key) do update set
+  topics, created_at, updated_at, pushed_at, owner_avatar_url, owner_type`;
+
+const UPSERT_SET = `
   description = excluded.description,
   html_url = excluded.html_url,
   homepage = excluded.homepage,
@@ -194,16 +191,41 @@ on conflict (repo_key) do update set
   expires_at = now() + interval '6 hours'
 `;
 
-async function cacheRepo(repo: GitHubRepo): Promise<void> {
+const PARAMS_PER_REPO = 19;
+// Keep each statement well under Postgres' parameter limit.
+const CACHE_CHUNK = 40;
+
+function repoParams(repo: GitHubRepo): unknown[] {
   const [owner, name] = repo.full_name.split('/');
-  await query(UPSERT_SQL, [
+  return [
     repoKey(owner, name), owner, name, repo.full_name, repo.description,
     repo.html_url, repo.homepage, repo.language, languageColor(repo.language),
     repo.stargazers_count, repo.forks_count, repo.open_issues_count,
     repo.watchers_count ?? 0, JSON.stringify(repo.topics ?? []),
     repo.created_at, repo.updated_at, repo.pushed_at,
     repo.owner?.avatar_url ?? null, repo.owner?.type ?? null,
-  ]);
+  ];
+}
+
+/** Batch-upsert repos into repo_cache — one query per chunk, not per repo. */
+export async function cacheRepos(repos: GitHubRepo[]): Promise<void> {
+  for (let i = 0; i < repos.length; i += CACHE_CHUNK) {
+    const chunk = repos.slice(i, i + CACHE_CHUNK);
+    const values: string[] = [];
+    const params: unknown[] = [];
+    chunk.forEach((repo, j) => {
+      const b = j * PARAMS_PER_REPO;
+      const ph = Array.from({ length: PARAMS_PER_REPO }, (_, k) => `$${b + k + 1}`).join(',');
+      values.push(`(${ph},now(), now() + interval '6 hours')`);
+      params.push(...repoParams(repo));
+    });
+    await query(
+      `insert into gitscroll.repo_cache (${UPSERT_COLS}, fetched_at, expires_at)
+       values ${values.join(',')}
+       on conflict (repo_key) do update set ${UPSERT_SET}`,
+      params,
+    );
+  }
 }
 
 /** Fetch + cache a single repo; returns DTO with readme if cached. */
@@ -228,7 +250,7 @@ export async function getRepo(owner: string, name: string, opts: { readme?: bool
     if (e instanceof GitHubError && e.status === 404) return null;
     throw e;
   }
-  await cacheRepo(repo);
+  await cacheRepos([repo]);
 
   if (opts.readme) {
     try {
@@ -279,8 +301,8 @@ export async function searchRepos(params: SearchParams): Promise<SearchResult> {
   const path = `/search/repositories?q=${encodeURIComponent(q)}&sort=${sort}&order=${order}&page=${page}&per_page=${perPage}`;
   const data = await ghFetch<{ total_count: number; items: GitHubRepo[] }>(path, { ttlMs: 60_000 });
 
-  await Promise.allSettled(data.items.slice(0, 20).map(cacheRepo));
-  const keys = data.items.slice(0, 20).map((r) => repoKey(r.owner.login, r.name));
+  await cacheRepos(data.items);
+  const keys = data.items.map((r) => repoKey(r.owner.login, r.name));
   const rows = keys.length
     ? await query<CacheRow>('select * from gitscroll.repo_cache where repo_key = any($1)', [keys])
     : [];
@@ -317,4 +339,11 @@ export async function topLanguages(limit = 30): Promise<{ language: string; coun
 export async function getCachedRepoDTO(key: string): Promise<RepoDTO | null> {
   const row = await queryOne<CacheRow>('select * from gitscroll.repo_cache where repo_key = $1', [key]);
   return row ? rowToDTO(row) : null;
+}
+
+/** Batch variant — one query for many keys (Workers subrequest-friendly). */
+export async function getCachedRepoDTOs(keys: string[]): Promise<Map<string, RepoDTO>> {
+  if (!keys.length) return new Map();
+  const rows = await query<CacheRow>('select * from gitscroll.repo_cache where repo_key = any($1)', [keys]);
+  return new Map(rows.map((r) => [r.repo_key, rowToDTO(r)]));
 }

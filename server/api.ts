@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { optionalAuth, requireAuth } from './auth.js';
 import {
-  getRepo, searchRepos, repoKey, topLanguages, getCachedRepoDTO,
+  getRepo, searchRepos, repoKey, topLanguages, getCachedRepoDTOs,
   type RepoDTO, type SearchParams,
 } from './github.js';
 import { buildUserVector, rankRepos, type UserVector } from './recommend.js';
@@ -275,8 +275,8 @@ api.get('/users/:username', async (req, res) => {
         'select repo_key from gitscroll.saves where user_id = $1 order by created_at desc limit 24',
         [profile.user_id],
       );
-      const dtos = await Promise.all(rows.map((r) => getCachedRepoDTO(r.repo_key)));
-      savedRepos = dtos.filter((d): d is RepoDTO => d !== null);
+      const byKey = await getCachedRepoDTOs(rows.map((r) => r.repo_key));
+      savedRepos = rows.map((r) => byKey.get(r.repo_key)).filter((d): d is RepoDTO => d !== undefined);
     }
     res.json({
       profile: {
@@ -387,8 +387,8 @@ api.get('/me/saved', requireAuth, async (req, res) => {
        order by created_at desc limit 20`,
       [req.user!.id, cursor],
     );
-    const dtos = await Promise.all(rows.map((r) => getCachedRepoDTO(r.repo_key)));
-    const items = dtos.filter((d): d is RepoDTO => d !== null);
+    const byKey = await getCachedRepoDTOs(rows.map((r) => r.repo_key));
+    const items = rows.map((r) => byKey.get(r.repo_key)).filter((d): d is RepoDTO => d !== undefined);
     res.json({
       items: await attachUserState(items, req.user!.id),
       next_cursor: rows.length === 20 ? rows[rows.length - 1].created_at : null,
