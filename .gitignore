@@ -164,3 +164,4 @@ package-lock.json
 # Cloudflare Pages Functions local secrets (wrangler pages dev)
 .dev.vars
 .wrangler/
+.pages.env
